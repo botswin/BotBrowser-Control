@@ -2197,12 +2197,17 @@
 
   // ─── Kernel Manager ───────────────────────────────────────────────────────────
   function renderKernelManager() {
-    const platform = window.api.platform;
-    const platformAssetExt = platform === 'win32'  ? ['.7z', '-win', '.exe'] :
-                              platform === 'darwin' ? ['.dmg', '-mac'] :
-                              ['.deb', '.AppImage', '-linux'];
-
-    const releases = kernelReleases || [];
+    // Only assets this OS and arch can install; releases without one are hidden.
+    const arch = window.api.arch === 'arm64' ? 'arm64' : 'x64';
+    const installable = new RegExp(window.api.platform === 'win32' ? `_win_${arch}(\\.exe)?\\.(7z|zip)$`
+      : window.api.platform === 'darwin' ? `_mac_${arch}\\.dmg$`
+      : `_${arch}\\.(deb|appimage)$`, 'i');
+    // Names start with botbrowser_YYYYMMDD, so the last name is the newest build.
+    const releases = (kernelReleases || []).map(release => ({
+      ...release,
+      asset: release.assets.filter(a => installable.test(a.name))
+        .sort((a, b) => b.name.localeCompare(a.name))[0],
+    })).filter(release => release.asset);
 
     const installedVersions = new Set(kernelInstalled.map(k => k.version));
     const capabilityNotice = kernelCapabilities && window.api.platform === 'win32' && !kernelCapabilities.sevenZipExtractor
@@ -2237,25 +2242,7 @@
         ${releases.map(release => {
           const isInstalled = installedVersions.has(release.tagName);
           const dl = kernelDownloads[release.tagName];
-          // Pick the single best asset for this platform to avoid double-downloads
-          const platformAssets = release.assets.filter(a =>
-            platformAssetExt.some(ext => a.name.toLowerCase().includes(ext.toLowerCase()))
-          );
-          // Prefer arch-specific asset matching current platform arch
-          const arch = window.api.arch || '';
-          const archKeywords = arch === 'arm64' ? ['arm64', 'aarch64'] : ['x64', 'amd64', 'x86_64'];
-          let bestAssets = platformAssets.filter(a => archKeywords.some(k => a.name.toLowerCase().includes(k)));
-          if (bestAssets.length === 0) bestAssets = platformAssets;
-          // On macOS prefer .dmg over .zip; on Windows prefer .exe installer over .zip
-          if (window.api.platform === 'darwin') {
-            const dmg = bestAssets.filter(a => a.name.toLowerCase().endsWith('.dmg'));
-            if (dmg.length > 0) bestAssets = dmg;
-          } else if (window.api.platform === 'win32') {
-            const exe = bestAssets.filter(a => a.name.toLowerCase().endsWith('.exe'));
-            if (exe.length > 0) bestAssets = exe;
-          }
-          // Fallback: show up to 3 assets if nothing matched
-          const displayAssets = (bestAssets.length > 0 ? bestAssets.slice(0, 1) : (platformAssets.length > 0 ? platformAssets.slice(0, 2) : release.assets.slice(0, 3)));
+          const displayAssets = [release.asset];
 
           return `
           <div class="kernel-release-row${isInstalled ? ' kernel-installed-row-highlight' : ''}">
