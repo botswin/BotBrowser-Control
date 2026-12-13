@@ -7,8 +7,8 @@ param(
   [string]$Sha256
 )
 $ErrorActionPreference = 'Stop'
-$arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-  'X64' { 'x64' }
+$arch = switch ($(if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE })) {
+  'AMD64' { 'x64' }
   'Arm64' { 'arm64' }
   default { throw 'Windows x64 or arm64 is required' }
 }

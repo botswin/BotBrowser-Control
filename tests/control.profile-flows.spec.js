@@ -1379,7 +1379,9 @@ test('cross-platform setup scripts bootstrap source builds for the host architec
   expect(mac).toContain('--"$build_arch"');
   expect(mac).toContain('BotBrowser Control.app');
   expect(windows).toContain('BotBrowser-Control/archive/refs/heads/main.zip');
-  expect(windows).toContain("'X64' { 'x64' }");
+  expect(windows).toContain("'AMD64' { 'x64' }");
+  expect(windows).toContain('PROCESSOR_ARCHITECTURE');
+  expect(windows).not.toContain('RuntimeInformation');
   expect(windows).toContain("'Arm64' { 'arm64' }");
   expect(windows).toContain("Invoke-NpmWithHeartbeat @('run', 'pack', '--', '--win', \"--$Arch\") '5/6' 'Packaging BotBrowser Control'");
   expect(windows).toContain('if ($process.ExitCode -ne 0) { throw "$Description failed with exit code $($process.ExitCode)" }');

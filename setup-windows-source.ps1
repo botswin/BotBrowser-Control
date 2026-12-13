@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $NodeVersion = '24.15.0'
-$Arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
-  'X64' { 'x64' }
+$Arch = switch ($(if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE })) {
+  'AMD64' { 'x64' }
   'Arm64' { 'arm64' }
   default { throw 'Windows x64 or arm64 is required' }
 }
