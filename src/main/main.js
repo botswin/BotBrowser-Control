@@ -135,6 +135,9 @@ function createWindow() {
 }
 
 function buildMenu() {
+  // Windows and Linux show no application menu; macOS needs one for copy, paste and quit.
+  if (!IS_MAC) return Menu.setApplicationMenu(null);
+
   const template = [
     ...(IS_MAC ? [{
       label: app.getName(),

@@ -1450,3 +1450,8 @@ test('profile clear user data removes only the profile runtime directory and kee
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+test('Windows and Linux start without an application menu', async () => {
+  test.skip(process.platform === 'darwin', 'macOS keeps its application menu');
+  expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu())).toBeNull();
+});
