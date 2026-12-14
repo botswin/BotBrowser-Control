@@ -12,8 +12,10 @@ $StageDir = "$InstallDir.staging-$([guid]::NewGuid())"
 $NodeDir = Join-Path $StageDir 'node'
 $RepoDir = Join-Path $StageDir 'BotBrowser-Control'
 $ExistingNodeDir = Join-Path $InstallDir 'node'
-$SkipLaunch = $env:CONTROL_SKIP_LAUNCH -eq '1'
-$SkipShortcuts = $env:CONTROL_SKIP_SHORTCUTS -eq '1'
+# Set by the installed app when main has moved: build quietly, swap after Control closes.
+$Update = $env:CONTROL_SOURCE_UPDATE -eq '1'
+$SkipLaunch = $Update -or $env:CONTROL_SKIP_LAUNCH -eq '1'
+$SkipShortcuts = $Update -or $env:CONTROL_SKIP_SHORTCUTS -eq '1'
 
 function Test-NodeRuntime([string]$NodePath, [string]$ExpectedVersion, [string]$ExpectedArch) {
   if (-not (Test-Path $NodePath -PathType Leaf)) { return $false }
@@ -80,6 +82,20 @@ function Invoke-DownloadWithHeartbeat([string]$Uri, [string]$OutFile, [string]$P
   $watch.Stop()
 }
 
+if ($Update) {
+  $Mutex = New-Object Threading.Mutex($false, 'BotBrowserControlSourceUpdate')
+  if (-not $Mutex.WaitOne(0)) { exit 0 }
+  Start-Transcript -Path "$InstallDir.update.log" -Force | Out-Null
+}
+$Commit = 'unknown'
+if (-not $env:CONTROL_REPO_ZIP_URL) {
+  try {
+    $Commit = (Invoke-RestMethod 'https://api.github.com/repos/botswin/BotBrowser-Control/commits/main' -TimeoutSec 20).sha
+    $RepoZipUrl = "https://github.com/botswin/BotBrowser-Control/archive/$Commit.zip"
+  } catch {
+    Write-Warning 'Could not read the latest commit; installing main without it.'
+  }
+}
 New-Item -ItemType Directory -Path $StageDir, $TempDir -Force | Out-Null
 try {
   if (Test-NodeRuntime (Join-Path $ExistingNodeDir 'node.exe') $NodeVersion $Arch) {
@@ -99,12 +115,20 @@ try {
   Invoke-DownloadWithHeartbeat $RepoZipUrl $RepoZip '2/6' 'Downloading BotBrowser Control source'
   Write-Host '[3/6] Extracting BotBrowser Control source...'
   Expand-Archive $RepoZip -DestinationPath $StageDir -Force
-  Move-Item (Join-Path $StageDir 'BotBrowser-Control-main') $RepoDir
+  Move-Item (Get-ChildItem $StageDir -Directory -Filter 'BotBrowser-Control-*').FullName $RepoDir
   $env:PATH = "$NodeDir;$env:PATH"
   $env:NPM_CONFIG_UPDATE_NOTIFIER = 'false'
-  Write-Host '[4/6] Installing Node.js dependencies (this may take several minutes)...'
   Push-Location $RepoDir
-  Invoke-NpmWithHeartbeat @('ci') '4/6' 'Installing Node.js dependencies'
+  # Reuse the current install's dependencies while package-lock.json is unchanged.
+  $OldRepo = Join-Path $InstallDir 'BotBrowser-Control'
+  if ((Test-Path "$OldRepo\node_modules\.package-lock.json") -and
+      (Get-FileHash "$OldRepo\package-lock.json").Hash -eq (Get-FileHash "$RepoDir\package-lock.json").Hash) {
+    Write-Host '[4/6] Reusing installed Node.js dependencies...'
+    Copy-Item "$OldRepo\node_modules" "$RepoDir\node_modules" -Recurse
+  } else {
+    Write-Host '[4/6] Installing Node.js dependencies (this may take several minutes)...'
+    Invoke-NpmWithHeartbeat @('ci') '4/6' 'Installing Node.js dependencies'
+  }
   Write-Host '[5/6] Packaging BotBrowser Control...'
   Invoke-NpmWithHeartbeat @('run', 'pack', '--', '--win', "--$Arch") '5/6' 'Packaging BotBrowser Control'
   Pop-Location
@@ -112,6 +136,12 @@ try {
   $UnpackedDir = if ($Arch -eq 'arm64') { 'win-arm64-unpacked' } else { 'win-unpacked' }
   $Exe = Join-Path $RepoDir "dist\$UnpackedDir\BotBrowser Control.exe"
   if (-not (Test-Path $Exe)) { throw 'Windows build produced no executable' }
+  [IO.File]::WriteAllText((Join-Path $StageDir 'source-commit'), $Commit)
+  if ($Update) {
+    while (Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$InstallDir\", [StringComparison]::OrdinalIgnoreCase) }) {
+      Start-Sleep -Seconds 2
+    }
+  }
   Write-Host '[6/6] Activating staged installation...'
   if (Test-Path $InstallDir) {
     $BackupDir = "$InstallDir.backup-$((Get-Date).ToString('yyyyMMddHHmmss'))-$([guid]::NewGuid())"
@@ -122,6 +152,7 @@ try {
       Move-Item $BackupDir $InstallDir
       throw
     }
+    if ($Update) { try { Remove-Item -LiteralPath $BackupDir -Recurse -Force } catch { Write-Warning "Old install left at ${BackupDir}: $_" } }
   } else {
     Move-Item $StageDir $InstallDir
   }
@@ -143,5 +174,6 @@ try {
     Start-Process $Exe
   }
 } finally {
+  if (Test-Path $StageDir) { Remove-Item $StageDir -Recurse -Force -ErrorAction SilentlyContinue }
   if (Test-Path $TempDir) { Remove-Item $TempDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

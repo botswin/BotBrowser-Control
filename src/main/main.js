@@ -19,6 +19,7 @@ const { runWarmupUrls } = require('./warmup');
 const { createReleaseManifest, selectReleaseAsset } = require('./release-manifest');
 const { getUpdateCapabilities } = require('./update-capabilities');
 const { stageUpdate, getStagedUpdate, cancelStagedUpdate } = require('./update-stage');
+const { getSourceInstall, updateSourceInstall } = require('./source-update');
 const { extractUpdatePackage, applyDirectorySwap, applyFileSwap, getPosixInstallUnit, ensureExecutable, createWindowsSwapScript } = require('./update-apply');
 const { cleanupOldKernelVersions } = require('./kernel-retention');
 
@@ -937,6 +938,8 @@ function getReleaseApiUrl(repository, fallback, endpoint = 'releases/latest') {
 const BOTBROWSER_RELEASES_API = getReleaseApiUrl('botswin/BotBrowser', 'https://api.github.com/repos/botswin/BotBrowser/releases/latest');
 const CONTROL_RELEASES_API    = getReleaseApiUrl('botswin/BotBrowser-Control', 'https://api.github.com/repos/botswin/BotBrowser-Control/releases/latest');
 
+const sourceInstall = process.platform === 'win32' && app.isPackaged ? getSourceInstall(process.execPath) : null;
+
 ipcMain.handle('app:checkForUpdates', async () => {
   const results = { kernel: null, control: null };
 
@@ -954,8 +957,8 @@ ipcMain.handle('app:checkForUpdates', async () => {
   } catch {}
 
   try {
-    const controlRes = await httpsGet(CONTROL_RELEASES_API);
-    if (controlRes.statusCode === 200) {
+    const controlRes = sourceInstall ? null : await httpsGet(CONTROL_RELEASES_API);
+    if (controlRes?.statusCode === 200) {
       const release = JSON.parse(controlRes.body);
       const tag = release.tag_name || '';
       const tagMatch = tag.match(/^v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$/);
@@ -1844,6 +1847,13 @@ app.whenReady().then(async () => {
   }
 
   createWindow();
+  // Source installs follow main: rebuild in the background, applied after Control closes.
+  if (sourceInstall) {
+    const update = () => updateSourceInstall(sourceInstall, httpsGet)
+      .catch(error => console.warn('Control source update failed:', error.message));
+    update();
+    setInterval(update, 10 * 60 * 1000);
+  }
   // Refresh managed kernels for profiles already configured, then re-check periodically.
   setTimeout(() => updateManagedKernelsForProfiles().catch(error => console.warn('Managed kernel preparation failed:', error.message)), 1000);
   // Keep managed kernels current without blocking app startup or requiring a token.
